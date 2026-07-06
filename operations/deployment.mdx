@@ -107,8 +107,12 @@ If the deployment produces incorrect behaviour, crashes, or failed tests, follow
     If the release included a database migration and the previous version cannot read the migrated schema, restore the PostgreSQL backup taken in step 3 of the release procedure. Do not restore volumes unless absolutely necessary — data written since the backup will be lost.
   </Step>
 
-  <Step title="Re-run tests and document the incident">
-    Run the full minimum test set to confirm the rollback was successful. Then write an incident report that captures the timeline, root cause, and any follow-up actions needed before attempting the release again.
+  <Step title="Re-run the critical tests">
+    Run the full minimum pre-release test set to confirm the rollback was successful and that the previous version is operating correctly. All tests must pass before the stack is considered stable again.
+  </Step>
+
+  <Step title="Document the incident">
+    Write an incident report that captures the timeline of events, the root cause of the failure, the steps taken during the rollback, and any follow-up actions needed before attempting the release again. Store this alongside your release records.
   </Step>
 </Steps>
 

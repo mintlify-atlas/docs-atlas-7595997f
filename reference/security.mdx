@@ -61,12 +61,13 @@ Sending data to an external AI provider introduces privacy and accuracy risks th
 
 ## Webhook Security
 
-Webhooks are the primary external entry point into n8n. Apply all four controls:
+Webhooks are the primary external entry point into n8n. Apply all five controls:
 
 - **Use unguessable routes as a secondary defense only** — a long, random path segment in the webhook URL reduces accidental discovery but is not a substitute for signature verification.
 - **Verify signatures or tokens** — when the provider (Meta, Chatwoot) includes a signature header or shared secret, validate it in the first node of the workflow before processing the payload.
 - **Reject unexpected payloads** — validate the structure and content type of every incoming request. Discard events that do not match the expected schema rather than attempting to process them.
 - **Limit size and frequency** — configure rate limits and maximum payload sizes at the Caddy layer to prevent resource exhaustion from malformed or malicious requests.
+- **Do not log authorization headers** — strip or omit `Authorization` and any token-bearing headers before writing request details to logs or n8n execution data.
 
 ## Secrets Management
 

@@ -72,16 +72,7 @@ The table below maps each logical layer to the component that fulfils it and des
 
 ## Network and Exposure
 
-All containers are members of a single Docker bridge network named `platform_net`, defined in the Compose file:
-
-```yaml
-networks:
-  platform_net:
-    name: platform_net
-    driver: bridge
-```
-
-Only the Caddy container publishes ports to the host — and therefore to the internet:
+All containers are members of a single Docker bridge network named `platform_net`. Only the Caddy container publishes ports to the host — and therefore to the internet:
 
 | Port | Protocol | Purpose |
 |---|---|---|
@@ -91,13 +82,9 @@ Only the Caddy container publishes ports to the host — and therefore to the in
 
 PostgreSQL (5432), Redis (6379), n8n (5678), and Chatwoot (3000) use `expose` rather than `ports` in the Compose configuration. This makes them reachable by other containers on `platform_net` but not from outside the host.
 
-<Info>
-  This architecture is optimised for a single machine. It deliberately avoids the complexity of multi-host orchestration, distributed state, or load balancing. If conversation volume grows beyond what a single VPS can handle, horizontal scaling would require replacing the single-node Redis and PostgreSQL instances with managed or clustered equivalents and adapting the Compose topology accordingly. No such path is documented or supported in this repository.
-</Info>
-
 ## Design Decisions
 
-The following five decisions were made consciously during the design of the platform. Understanding them helps you evaluate whether the architecture is appropriate for your context and how to adapt it safely.
+The following four decisions were made consciously during the design of the platform. Understanding them helps you evaluate whether the architecture is appropriate for your context and how to adapt it safely.
 
 **1. Single PostgreSQL instance for three databases**
 
@@ -115,6 +102,3 @@ The n8n workflow parses the Chatwoot webhook payload directly. Any change to Cha
 
 All Docker image tags are stored as environment variables (`POSTGRES_IMAGE`, `N8N_IMAGE`, etc.) rather than being hardcoded in the Compose file. This allows controlled, version-by-version upgrades without modifying the Compose template. Avoid using the `latest` tag in production: pin to a specific version or digest so that `docker compose pull` never introduces an unreviewed change.
 
-**5. Sanitised workflow as the source of truth**
-
-The repository ships `workflows/atencion-whatsapp-principal.example.json` — a version of the production workflow with all credentials removed, placeholder texts substituted for real business content, and no customer data present. This file is the canonical starting point for every deployment. Changes made in the n8n editor must be exported and committed back to this file (after sanitisation) to keep the repository in sync with the running workflow.

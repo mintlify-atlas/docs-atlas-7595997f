@@ -17,7 +17,8 @@ The platform centralises every incoming message in **Chatwoot** and delegates ro
 - **Pause** the automation entirely while a human agent holds the conversation.
 - **Buffer** the message if the customer sent several in quick succession, grouping them into a single coherent input.
 - **Transcribe** the message if it contains a voice note, using OpenAI Whisper before routing.
-- **Respond via AI**, drawing on a conversational memory stored in PostgreSQL and business data synchronised from Google Drive.
+- **Respond via AI**, generating a contextually appropriate reply using conversational memory.
+- **Query business data** stored in PostgreSQL to ground the response in verified information.
 - **Send a media asset** such as a pricing image when the intent matches a known template.
 - **Queue the message** outside business hours and hold it until the next window opens.
 
