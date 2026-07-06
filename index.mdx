@@ -1,20 +1,66 @@
 ---
-title: "Introduction"
-description: "Welcome to your project"
+title: "n8n WhatsApp AI Agent"
+sidebarTitle: "Home"
+description: "Self-hosted platform that automates WhatsApp customer service with n8n, OpenAI, Chatwoot, PostgreSQL, and Redis — with human handoff and Docker Compose deployment."
 ---
 
-Write a short description of your product here. What it does, who it's for, and what they can accomplish with it.
+The **n8n WhatsApp AI Agent** is a self-hosted automation platform that receives WhatsApp messages, routes them through an AI agent powered by OpenAI, and lets human agents take over from a Chatwoot inbox at any time. The entire stack — n8n, Chatwoot, PostgreSQL, Redis, and Caddy — runs on a single VPS via Docker Compose.
 
-<Tip>
-  Ready to make this your own? Start by editing this page. Update your `docs.json` file to customize your site. Then fill out the [Quickstart](/quickstart) page.
-</Tip>
+<CardGroup cols={2}>
+  <Card title="Introduction" icon="book-open" href="/introduction">
+    Understand the platform scope, goals, and the users it serves.
+  </Card>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Deploy the full stack on a VPS and send your first automated reply in minutes.
+  </Card>
+  <Card title="Architecture" icon="diagram-project" href="/architecture">
+    Explore how WhatsApp, Chatwoot, n8n, OpenAI, PostgreSQL, and Redis connect.
+  </Card>
+  <Card title="Configuration" icon="sliders" href="/configuration/environment-variables">
+    All environment variables and n8n credentials explained.
+  </Card>
+</CardGroup>
 
-<Card title="Quickstart" icon="rocket" href="/quickstart">
-  This card links to the quickstart page in your project.
-</Card>
-<Card title="Components" icon="puzzle-piece" href="https://mintlify.com/docs/components">
-  Add cards, callouts, steps, tabs, and more to design and structure your pages.
-</Card>
-<Card title="Settings" icon="gear" href="https://mintlify.com/docs/organize/settings">
-  Set your site name, branding, and navigation in the `docs.json` file.
-</Card>
+## What this platform does
+
+When a customer sends a WhatsApp message, the platform:
+
+1. **Receives the message** via WhatsApp Cloud API into Chatwoot's inbox
+2. **Checks for human handoff** — if a human agent is active, the AI stays silent
+3. **Buffers and deduplicates** rapid-fire messages using Redis
+4. **Transcribes audio** via OpenAI Whisper if the message is a voice note
+5. **Enforces business hours** — sends an informational reply outside working hours
+6. **Queries customer data** from PostgreSQL using the conversation folio
+7. **Generates a reply** via OpenAI with conversational memory
+8. **Delivers the response** back through WhatsApp Cloud API
+
+<CardGroup cols={2}>
+  <Card title="Core Concepts" icon="lightbulb" href="/concepts/components">
+    Components, workflow logic, human handoff, and the database schema.
+  </Card>
+  <Card title="Operations" icon="gear" href="/operations/deployment">
+    Deployment procedures, day-to-day tasks, backup, and restore.
+  </Card>
+  <Card title="Security" icon="shield-halved" href="/reference/security">
+    Secrets management, data privacy, and incident response.
+  </Card>
+  <Card title="Troubleshooting" icon="wrench" href="/reference/troubleshooting">
+    Diagnose and fix common failures across every service.
+  </Card>
+</CardGroup>
+
+## Stack at a glance
+
+| Service | Role | Image |
+|---|---|---|
+| **n8n** | Workflow automation & AI orchestration | `docker.n8n.io/n8nio/n8n:1` |
+| **Chatwoot** | Agent inbox & webhook source | `chatwoot/chatwoot:v4.4.0` |
+| **PostgreSQL** | Customer data & conversation memory | `pgvector/pgvector:pg15` |
+| **Redis** | Message buffer & human handoff state | `redis:7-alpine` |
+| **Caddy** | HTTPS reverse proxy | `caddy:2-alpine` |
+| **OpenAI** | Text generation & audio transcription | Cloud API |
+| **WhatsApp Cloud API** | Message channel | Meta platform |
+
+<Note>
+  This repository contains sanitized templates and an example workflow. Before using it in production you must configure credentials, domains, privacy policies, and validate image versions.
+</Note>

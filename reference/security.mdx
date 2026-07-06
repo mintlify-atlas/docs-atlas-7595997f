@@ -1,0 +1,123 @@
+---
+title: "Security and Privacy Controls for the AI Agent Platform"
+sidebarTitle: "Security"
+description: "Security controls, secrets management, webhook hardening, personal data handling, and Git history hygiene for the n8n WhatsApp AI Agent platform."
+---
+
+The n8n WhatsApp AI Agent platform is designed around a minimal-exposure model: only the Caddy reverse proxy is reachable from the internet, all traffic is HTTPS-only, and every internal service communicates exclusively within the Docker network. Before opening the platform to any production traffic, however, one immediate remediation is required — a WhatsApp token that was included in a previous commit of this repository must be revoked and replaced.
+
+## Immediate Actions
+
+<Warning>
+  A WhatsApp token was inadvertently included in the repository's Git history. The workflow file has since been sanitized and no longer contains that token, but the secret is still present in historical commits. **You must revoke this token in the Meta Developer Portal immediately and issue a new one** before the repository is made public or used in production. Deleting the file or replacing the value in a new commit does not remove it from history — see the [Git History Hygiene](#git-history-hygiene) section for the full remediation process.
+</Warning>
+
+## Minimum Security Controls
+
+Apply every control in this list before exposing the platform to real users. Each item is a non-negotiable baseline, not an optional hardening step.
+
+- **HTTPS required** — all external endpoints must be served over TLS; Caddy handles certificate provisioning automatically.
+- **Only Caddy exposed to the internet** — n8n, Chatwoot, PostgreSQL, and Redis must never have their ports published directly on the host's public interface.
+- **SSH via keys with limited access** — disable password-based SSH authentication and restrict access to named, authorized keys only.
+- **Firewall with only required ports** — block all inbound traffic except ports 80 (HTTP redirect) and 443 (HTTPS); restrict SSH to known IP ranges where possible.
+- **MFA for providers and dashboards** — enable multi-factor authentication on the Meta Developer Portal, Google Cloud Console, OpenAI, and any other provider that holds credentials for this platform.
+- **Separate credentials per environment** — staging, QA, and production must each use distinct database passwords, API tokens, and encryption keys. Never share credentials across environments.
+- **Principle of least privilege** — grant each service account and human user only the permissions required for their specific role. Create dedicated PostgreSQL users for each database instead of sharing the superuser.
+- **Encrypted backups with tested restores** — encrypt all backup archives at rest and run a full restore drill at least once before go-live to confirm the backups are valid.
+- **Controlled updates** — never apply container image updates automatically in production; test in staging first and pin specific tags or digests.
+- **Periodic user review** — audit the list of active users in Chatwoot, n8n, and infrastructure providers on a defined schedule and revoke accounts that are no longer needed.
+
+## Personal Data
+
+Depending on how the platform is configured and what use cases it handles, it may process the following categories of personal data:
+
+- phone numbers;
+- names and email addresses;
+- messages and audio recordings;
+- invoice folios, payments, and service results;
+- conversation metadata (timestamps, agent assignments, labels).
+
+Any organization operating this platform must define and document the following before going live with real users:
+
+1. The purpose and legal basis for processing each data category.
+2. A privacy notice accessible to end users.
+3. A mechanism to obtain and record consent where legally required.
+4. A data retention period and the automated or manual process that enforces it.
+5. A procedure for handling access, correction, and deletion requests from data subjects.
+6. An inventory of third-party providers that receive personal data (OpenAI, Google, Meta, hosting providers).
+7. Named individuals responsible for responding to data incidents.
+8. A documented incident-response plan covering notification timelines.
+
+## AI Usage Guidelines
+
+Sending data to an external AI provider introduces privacy and accuracy risks that are not fully controllable at the infrastructure level. Follow these six guidelines in every workflow that calls an AI model:
+
+- **Send only the context necessary** for the model to answer the question. Do not include full conversation histories or unrelated customer records.
+- **Do not send sensitive data** — such as payment details, health information, or government IDs — unless the provider's terms and your legal basis explicitly permit it and the data is strictly required for the response.
+- **Do not allow the model to invent business information** — use tool nodes backed by real data sources (PostgreSQL queries, Google Drive lookups) rather than asking the model to recall prices, policies, or folio details from memory.
+- **Validate permissions before revealing a folio** — confirm the requesting phone number is authorized to view that record before passing it to the AI context.
+- **Review the provider's data retention and processing policy** — OpenAI, Google, and Meta each have policies governing how long API inputs are stored and whether they are used for training. Verify the current policy before each major version update.
+- **Document when a response is automated** — if your terms of service or local regulation require transparency about automated decision-making, include a disclosure in the bot's greeting or first message.
+
+## Webhook Security
+
+Webhooks are the primary external entry point into n8n. Apply all four controls:
+
+- **Use unguessable routes as a secondary defense only** — a long, random path segment in the webhook URL reduces accidental discovery but is not a substitute for signature verification.
+- **Verify signatures or tokens** — when the provider (Meta, Chatwoot) includes a signature header or shared secret, validate it in the first node of the workflow before processing the payload.
+- **Reject unexpected payloads** — validate the structure and content type of every incoming request. Discard events that do not match the expected schema rather than attempting to process them.
+- **Limit size and frequency** — configure rate limits and maximum payload sizes at the Caddy layer to prevent resource exhaustion from malformed or malicious requests.
+
+## Secrets Management
+
+How secrets are handled at the filesystem and version-control level is as important as how they are stored at runtime. Follow these rules consistently:
+
+- **`.env` must never be versioned** — `.env` is listed in `.gitignore` and must remain there. Commit `.env.example` with placeholder values only.
+- **n8n workflow exports must be reviewed before every commit** — exported JSON files can contain hardcoded credential values or environment variable names that expose configuration details.
+- **Never paste tokens into HTTP Request nodes** — use n8n credentials or environment variables so values are encrypted at rest and excluded from exports.
+- **Rotate any secret that may have been exposed** — if a secret was committed to Git, logged, or transmitted over an unencrypted channel, treat it as compromised and rotate it immediately.
+- **Keep `N8N_ENCRYPTION_KEY` outside the repository** — this key protects all n8n credentials at rest. It must be stored in a secrets manager or injected via a secure CI/CD mechanism, never committed.
+
+Before making the repository public, run the following scan to look for credential patterns across all tracked files:
+
+```bash
+rg -n -i \
+  'bearer |api[_ -]?key|secret|password|token|phoneNumberId|BEGIN .*PRIVATE KEY' \
+  . \
+  -g '!*.png' \
+  -g '!.git/**'
+```
+
+The scan will produce false positives in documentation and example files. Investigate every match that contains a real value rather than a placeholder.
+
+## Git History Hygiene
+
+<Note>
+  Deleting a file with `git rm` or replacing a secret in a new commit does **not** remove it from the repository's history. Anyone who clones the repository can recover the value from earlier commits using standard Git tools. The only safe remediation is to revoke the secret first, then rewrite the history.
+</Note>
+
+If the repository will be made public, follow these steps in order:
+
+<Steps>
+  <Step title="Create a complete backup">
+    Make a full backup of the repository directory, including the `.git` folder, and store it in a location that will not be affected by the history rewrite.
+  </Step>
+  <Step title="Revoke all exposed secrets first">
+    Revoke and replace every secret that appears in the history — WhatsApp tokens, API keys, passwords, encryption keys — **before** rewriting history. Rewriting history does not invalidate credentials; only the issuing provider can do that.
+  </Step>
+  <Step title="Identify affected commits">
+    Use `git log -S 'token_value' --all` or a scanning tool to enumerate every commit that contains the exposed value so you know the full scope before proceeding.
+  </Step>
+  <Step title="Coordinate with all collaborators">
+    Notify everyone who has cloned the repository. Any clone made before the rewrite will still contain the old history. All collaborators must re-clone after the rewrite is complete.
+  </Step>
+  <Step title="Rewrite history with a specialized tool">
+    Use a purpose-built tool such as `git-filter-repo` or BFG Repo-Cleaner to remove the secret from every commit. Do not use `git filter-branch` — it is slower, error-prone, and deprecated.
+  </Step>
+  <Step title="Force-push the rewritten history">
+    Push the cleaned history to the remote with `git push --force` (or `--force-with-lease`). If the repository is hosted on GitHub or GitLab, contact their support to purge cached views of the old commits.
+  </Step>
+  <Step title="Invalidate old clones and caches">
+    Ask all collaborators to delete their local clones and re-clone. Remove any CI/CD caches or artifact stores that may have captured the old state. Check that no forks retain the exposed history.
+  </Step>
+</Steps>

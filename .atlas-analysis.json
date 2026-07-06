@@ -1,0 +1,94 @@
+{
+  "projectType": "infrastructure",
+  "projectName": "n8n WhatsApp AI Agent",
+  "projectDescription": "A self-hosted platform that automates WhatsApp customer service using n8n workflows, OpenAI, Chatwoot, PostgreSQL, and Redis — with human agent handoff and Docker Compose deployment.",
+  "theme": "aspen",
+  "primaryColor": "#25D366",
+  "lightColor": "#dcfce7",
+  "darkColor": "#064e3b",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "architecture"
+            ]
+          },
+          {
+            "group": "Configuration",
+            "pages": [
+              "configuration/environment-variables",
+              "configuration/credentials",
+              "configuration/docker-compose"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "concepts/components",
+              "concepts/workflows",
+              "concepts/human-handoff",
+              "concepts/database"
+            ]
+          },
+          {
+            "group": "Operations",
+            "pages": [
+              "operations/deployment",
+              "operations/day-to-day",
+              "operations/backup-restore",
+              "operations/testing"
+            ]
+          },
+          {
+            "group": "Reference",
+            "pages": [
+              "reference/security",
+              "reference/troubleshooting",
+              "reference/project-status",
+              "reference/external-references"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "WhatsApp Cloud API integration for inbound and outbound messaging",
+    "AI-powered responses via OpenAI with conversational memory",
+    "Voice message transcription with OpenAI Whisper",
+    "Human Handoff with Redis-backed locking (TTL 30 min)",
+    "Message buffering and deduplication via Redis",
+    "Business hours enforcement in n8n workflow",
+    "Customer data sync from Google Drive XLSX to PostgreSQL",
+    "Full Docker Compose stack with Caddy HTTPS reverse proxy",
+    "Chatwoot inbox for human agent collaboration",
+    "Acceptance test plan with 22 test cases"
+  ],
+  "publicApiSurface": [
+    "Webhook endpoint: POST /webhook/whatsapp-chatwoot",
+    "Environment variable: N8N_DOMAIN",
+    "Environment variable: CHATWOOT_DOMAIN",
+    "Environment variable: POSTGRES_USER / POSTGRES_PASSWORD",
+    "Environment variable: REDIS_PASSWORD",
+    "Environment variable: N8N_ENCRYPTION_KEY",
+    "Environment variable: CHATWOOT_SECRET_KEY_BASE",
+    "Environment variable: WHATSAPP_GRAPH_API_VERSION",
+    "Environment variable: WHATSAPP_PHONE_NUMBER_ID",
+    "Environment variable: GOOGLE_DRIVE_SOURCE_FILE_ID",
+    "PostgreSQL table: bd_clientes (folio, razon_social, telefono, correo, materia_prima, estatus_pago, aplica_convenio, updated_at)",
+    "Redis key pattern: human_mode:<account_id>:<conversation_id>",
+    "Redis key pattern: buffer:<account_id>:<conversation_id>",
+    "n8n workflow: atencion-whatsapp-principal.example.json",
+    "Docker Compose service: postgres (pgvector/pgvector:pg15)",
+    "Docker Compose service: redis (redis:7-alpine)",
+    "Docker Compose service: n8n (docker.n8n.io/n8nio/n8n:1)",
+    "Docker Compose service: chatwoot-rails (chatwoot/chatwoot:v4.4.0)",
+    "Docker Compose service: caddy (caddy:2-alpine)"
+  ]
+}

@@ -1,0 +1,159 @@
+---
+title: "n8n Workflow Logic: Message Processing and Data Sync"
+sidebarTitle: "Workflows"
+description: "How the n8n WhatsApp workflow routes messages, handles text and audio, enforces business hours, queries PostgreSQL, and syncs data from Google Drive."
+---
+
+The repository ships a sanitized example workflow file at `workflows/atencion-whatsapp-principal.example.json`. It is delivered deactivated and with no credentials assigned, so it can be safely imported into any n8n instance for review before it handles real traffic. The workflow has two independent branches: a main message-processing pipeline triggered by Chatwoot webhook events, and a scheduled data-sync branch that keeps `bd_clientes` up to date from a Google Drive XLSX file. Both branches share the same credential set and environment variable configuration defined in `.env.example`.
+
+## Required credentials
+
+Before importing and activating the workflow, the following six credential types must exist in your n8n instance:
+
+- **OpenAI** — for audio transcription (Whisper) and response generation (chat completions).
+- **PostgreSQL** — pointing specifically to the `agent` database, not `n8n` or `chatwoot`.
+- **Redis** — for Human Handoff key lookups and message buffer list operations.
+- **WhatsApp Business Cloud** — for sending reply messages via the Graph API.
+- **HTTP Header Auth** — for authenticating media downloads from the WhatsApp Graph API. The token must not be written directly into any workflow node or exported JSON.
+- **Google Drive OAuth2** — for reading the XLSX sync file identified by `GOOGLE_DRIVE_SOURCE_FILE_ID`.
+
+## Main workflow flowchart
+
+```mermaid
+flowchart TD
+    A[Webhook de Chatwoot] --> B{¿Mensaje entrante?}
+    B -->|No| C[Activar Human Handoff]
+    B -->|Sí| D[Consultar bloqueo en Redis]
+    D --> E{¿Modo humano activo?}
+    E -->|Sí| F[Finalizar]
+    E -->|No| G[Extraer datos]
+    G --> H{Texto o audio}
+    H -->|Audio| I[Descargar y transcribir]
+    H -->|Texto| J[Normalizar texto]
+    I --> K[Buffer Redis]
+    J --> K
+    K --> L[Agrupar mensajes]
+    L --> M{Horario de atención}
+    M -->|Fuera| N[Mensaje informativo]
+    M -->|Dentro| O[Agente de IA]
+    O --> P{Tipo de respuesta}
+    P -->|Texto| Q[Enviar mensaje]
+    P -->|Precio| R[Enviar imagen]
+```
+
+## Message flow walkthrough
+
+**Webhook trigger from Chatwoot.** Every message event — inbound from a customer or outbound from a human agent — arrives at n8n through a Chatwoot webhook. The webhook carries a structured payload that includes the message direction, content type, sender phone number, account ID, and conversation ID.
+
+**Incoming vs. outgoing detection (`msg_from_client` node).** The first decision point checks whether the event represents a message arriving from a customer (`incoming`) or a message sent by an agent through Chatwoot (`outgoing`). Only `incoming` messages proceed into the AI processing pipeline. If the message is `outgoing`, n8n treats it as evidence of human agent activity and activates the Human Handoff state for that conversation.
+
+**Human Handoff check in Redis.** For every `incoming` message that passes the direction check, n8n queries Redis for the Human Handoff key associated with that conversation. If the key exists and holds the value `true`, the AI pipeline is bypassed entirely and the execution ends — the human agent remains in control. If no key is found, processing continues.
+
+**Text vs. audio branch.** The workflow splits on message content type. Text messages are normalized (trimmed, lowercased where appropriate) and passed directly to the buffer. Audio messages are first downloaded from the WhatsApp Cloud API using the HTTP Header Auth credential, then sent to OpenAI's Whisper API for transcription, and the resulting text enters the same buffer path as a regular text message.
+
+**Redis buffer and message grouping.** Normalized message text is pushed onto a Redis list keyed by the conversation (currently keyed by the sender's phone number; the recommended format is `buffer:<account_id>:<conversation_id>`). A short grouping window allows rapid successive messages from the same customer to accumulate before the workflow reads the full list and processes all of them together. This prevents the AI from responding to "hello" before the customer has finished typing their full question.
+
+**Business hours check (`America/Mexico_City`, Mon–Fri 08:00–16:59).** After grouping, the workflow evaluates whether the current time falls within the defined business hours window. If the message arrives outside of business hours, the workflow sends a pre-configured informational message to the customer explaining availability and ends the execution without invoking the AI. Public holidays are not modeled and must be handled operationally.
+
+**AI agent processing.** Within business hours, the grouped message text is passed to the AI agent node. The agent maintains a context window of the last 10 messages. When it detects a service folio in the customer's message, it queries the `bd_clientes` table in PostgreSQL to retrieve the corresponding client record. The agent's system prompt instructs it never to invent prices, results, or payment statuses — it may only report what is present in the database. When a pricing-related question is answered, the agent returns a special image key rather than embedding prices in text.
+
+**Reply delivery via WhatsApp Cloud API.** The workflow inspects the AI agent's output. Plain text responses are sent directly as WhatsApp text messages. Image key responses are mapped to the corresponding image URLs defined in the `.env` environment variables (`PRICE_IMAGE_PACKAGE_1_URL`, `PRICE_IMAGE_PACKAGE_2_URL`, `PRICE_IMAGE_ANALYSIS_URL`) and sent as image messages through the WhatsApp Cloud API.
+
+## Important rules
+
+<Accordion title="Loop prevention">
+The `msg_from_client` node is the primary guard against infinite loops. Because Chatwoot emits webhook events for both incoming and outgoing messages, a naive workflow would trigger the AI on its own replies. The node strictly filters to `incoming` direction only. Outgoing messages instead trigger the Human Handoff activation path, which is also the mechanism that pauses the AI when a human agent responds from Chatwoot.
+</Accordion>
+
+<Accordion title="Audio downloads via HTTP Header Auth">
+WhatsApp media files are hosted on Meta's servers and require an authenticated request to the Graph API to download. n8n handles this through a dedicated **HTTP Header Auth** credential that injects the authorization token into the download request header. The token must never be written directly into the workflow node configuration or appear in the exported JSON file. If the credential is missing or expired, the audio branch will fail and the message will not be processed.
+</Accordion>
+
+<Accordion title="Buffer key format">
+The current workflow identifies each conversation buffer using the sender's phone number alone as the Redis list key. This can cause collisions if the same phone number appears across multiple Chatwoot accounts or inboxes. Before scaling beyond a single inbox, update the buffer key format to:
+
+```text
+buffer:<account_id>:<conversation_id>
+```
+
+Test the updated format with simultaneous messages from multiple numbers before increasing traffic volume.
+</Accordion>
+
+## Google Drive sync
+
+The workflow file contains a second, independently scheduled branch dedicated to keeping `bd_clientes` current. The sync runs in four steps:
+
+1. **Detect changes** — the branch polls the Google Drive file identified by `GOOGLE_DRIVE_SOURCE_FILE_ID` and checks whether it has been modified since the last sync.
+2. **Download the file** — if a change is detected, the XLSX file is downloaded using the Google Drive OAuth2 credential.
+3. **Extract rows** — all data rows are extracted from the spreadsheet, with the first row treated as the header.
+4. **Upsert into `bd_clientes`** — each row is inserted into PostgreSQL using `ON CONFLICT (folio) DO UPDATE`, so existing records are updated in place and new folios are inserted without duplication.
+
+The workflow expects the following fixed column mapping between the XLSX header row and the PostgreSQL table:
+
+| XLSX Column | PostgreSQL Field |
+|---|---|
+| `Folio` | `folio` |
+| `Razon_Social` | `razon_social` |
+| `Telefono` | `telefono` |
+| `Correo` | `correo` |
+| `Materia_Prima` | `materia_prima` |
+| `Estatus_Pago` | `estatus_pago` |
+| `Aplica_Convenio` | `aplica_convenio` |
+
+Any structural change to the spreadsheet — renamed columns, added columns, or reordered headers — requires a corresponding update to the workflow's field mapping nodes before the next sync run.
+
+## Safe import checklist
+
+<Steps>
+  <Step title="Import the JSON">
+    Import `workflows/atencion-whatsapp-principal.example.json` through the n8n interface. Confirm it appears in the workflow list in a **deactivated** state before proceeding.
+  </Step>
+  <Step title="Verify deactivated status">
+    Do not activate the workflow at this step. The workflow must remain deactivated while credentials are configured to prevent it from processing live traffic with incomplete settings.
+  </Step>
+  <Step title="Assign each credential manually">
+    Open every node that requires a credential and assign the correct existing credential. Do not create temporary or placeholder credentials — all six credential types listed in [Required credentials](#required-credentials) must be fully configured.
+  </Step>
+  <Step title="Review variables and URLs">
+    Check all environment variable references (`$env.*`) used in the workflow. If your n8n version or configuration restricts `$env` access, replace those references with n8n-managed credentials or workflow variables.
+  </Step>
+  <Step title="Replace business content">
+    Substitute all placeholder prices, message templates, and business-specific texts with approved, reviewed content. The exported workflow contains the logic structure of the original deployment; the business data must be replaced before it is reused in a new context.
+  </Step>
+  <Step title="Execute each branch with test data">
+    Use n8n's manual execution mode to run the message-processing branch with a fictional inbound payload and the sync branch with a test XLSX. Confirm each node completes without errors.
+  </Step>
+  <Step title="Activate only after completing tests">
+    Activate the workflow only after all test cases in [Testing](/operations/testing) have passed. A workflow activated before testing is complete may respond to real customers with incorrect or incomplete information.
+  </Step>
+</Steps>
+
+<Warning>
+Do not use the `/webhook-test/` URL in production configurations. The test webhook URL is only active while an n8n execution is open in the editor and will not process messages when the editor is closed. Production Chatwoot webhook settings must point to the `/webhook/` URL for the workflow to receive events reliably.
+</Warning>
+
+## Known risks
+
+<Accordion title="Exported workflow contains business logic and content">
+The example JSON preserves the full logic and text of the original deployment. Any business-specific messages, pricing references, or customer-facing language must be reviewed and replaced before the workflow is activated in a new environment. Reusing original content without review can expose unintended information or create compliance issues.
+</Accordion>
+
+<Accordion title="Webhook depends on Chatwoot payload structure">
+The workflow's parsing nodes are built against the specific webhook payload format emitted by the Chatwoot version in `.env.example`. If Chatwoot is upgraded and its webhook payload structure changes, affected nodes may fail silently or with incorrect data extractions. Review payload structure after every Chatwoot upgrade.
+</Accordion>
+
+<Accordion title="Graph API version must be updated intentionally">
+The `WHATSAPP_GRAPH_API_VERSION` environment variable pins the Meta Graph API version used for sending messages and downloading media. Meta deprecates older API versions on a published schedule. Upgrading the version requires testing against a non-production number because request and response formats may differ between versions.
+</Accordion>
+
+<Accordion title="Environment variable access depends on n8n configuration">
+Workflow nodes that reference `$env.*` variables require the `N8N_BLOCK_ENV_ACCESS_IN_NODE` setting to be disabled. Some n8n hosting configurations or newer versions may restrict environment variable access from within nodes. If this occurs, replace all `$env.*` references with n8n-managed credentials or variables configured through the n8n interface.
+</Accordion>
+
+<Accordion title="No global error-handling workflow">
+The current implementation does not include a separate workflow for global error handling. Execution failures are recorded in n8n's execution log, but no automated alerting or retry mechanism is in place. Operators must monitor the execution log actively or implement an error-handler workflow to be notified of failures.
+</Accordion>
+
+<Accordion title="Buffer collisions under concurrent load">
+The current buffer key format (phone number only) can produce collisions when a phone number appears in more than one Chatwoot inbox or account simultaneously. The impact is incorrect message grouping and potential cross-conversation contamination. The recommended `buffer:<account_id>:<conversation_id>` format eliminates this risk but requires workflow changes and concurrent-load testing before deployment.
+</Accordion>
